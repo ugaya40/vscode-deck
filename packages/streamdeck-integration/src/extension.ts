@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import { createProviderRegistry } from "./provider-registry";
 import type { StreamDeckHostAPI } from "./provider-types";
 import { createConfigManager, type ConfigManager } from "./config";
-import { createWindowRoleManager, type WindowRoleManager } from "./window-role";
+import { createWindowRoleManager, type WindowEnvironment, type WindowRoleManager } from "./window-role";
 import { initLog, log } from "./log";
 
 export type { SlotData, SlotStatus, CreateSlotSvgOptions, SlotProvider, SlotProviderFactory, SlotProviderFactoryResult, ProviderNotifiers, RunResult, CancelResult, TaskResult, TaskCompleteEvent, StreamDeckHostAPI } from "./provider-types";
@@ -22,16 +22,19 @@ export async function activate(
   configManager = activeConfigManager;
   const providerRegistry = createProviderRegistry(activeConfigManager);
 
-  log(`[Extension] Starting with windowId: ${windowId}`);
+  const windowEnvironment = detectWindowEnvironment();
+
+  log(`[Extension] Starting with windowId: ${windowId} (environment: ${windowEnvironment})`);
 
   const activeWindowRoleManager = createWindowRoleManager({
     port,
     windowId,
+    windowEnvironment,
     providerRegistry,
     isWindowFocused: () => vscode.window.state.focused,
-    onPortUnavailable: () => {
+    onPortUnavailable: (unavailablePort) => {
       void vscode.window.showErrorMessage(
-        `Stream Deck Integration: Could not start or join the server on port ${port}. Another application may be using this port. Change the port in settings (streamdeck.port) and in the VSCode Runner plugin settings on Stream Deck, then reload the window.`
+        `Stream Deck Integration: Could not start or join the server on port ${unavailablePort}. Another application may be using this port. Change the port in settings (streamdeck.port) and in the VSCode Runner plugin settings on Stream Deck, then reload the window.`
       );
     },
   });
@@ -58,6 +61,12 @@ export function deactivate(): void {
     configManager.dispose();
     configManager = undefined;
   }
+}
+
+function detectWindowEnvironment(): WindowEnvironment {
+  if (process.platform === "linux" && vscode.env.remoteName === "wsl") return "wsl";
+  if (process.platform === "win32") return "windowsLocal";
+  return "other";
 }
 
 function generateWindowId(): string {

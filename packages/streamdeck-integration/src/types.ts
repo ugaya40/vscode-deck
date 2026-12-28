@@ -1,4 +1,3 @@
-import type { WebSocket } from "ws";
 import type { SlotData, SlotStatus, RunResult, CancelResult, TaskResult, TaskCompleteEvent } from "./provider-types";
 
 export type { SlotData, SlotStatus, RunResult, CancelResult, TaskResult, TaskCompleteEvent };
@@ -67,6 +66,7 @@ export type FollowerToLeaderMessage =
 export interface GetSlotsMessage {
   type: "getSlots";
   requestId: string;
+  windowId: string;
 }
 
 export interface RunMessage {
@@ -82,11 +82,6 @@ export interface CancelMessage {
 }
 
 export type LeaderToFollowerMessage = GetSlotsMessage | RunMessage | CancelMessage;
-
-export interface WindowInfo {
-  windowId: string;
-  ws: WebSocket;
-}
 
 export interface RefreshMessage {
   type: "refresh";

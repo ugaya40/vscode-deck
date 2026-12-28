@@ -1,4 +1,5 @@
 import { createLeader, type Leader } from "./leader";
+import { createWslLeader } from "./wsl-leader";
 import { createFollower, type Follower } from "./follower";
 import type { ProviderRegistry } from "./provider-registry";
 import { log } from "./log";
@@ -9,12 +10,15 @@ const RETRY_DELAY_GROWTH_RATE = 1.5;
 const PORT_UNAVAILABLE_NOTICE_AFTER_MS = 5000;
 const MAX_RE_ELECTION_START_DELAY_MS = 500;
 
+export type WindowEnvironment = "wsl" | "windowsLocal" | "other";
+
 export interface WindowRoleManagerConfig {
   port: number;
   windowId: string;
+  windowEnvironment: WindowEnvironment;
   providerRegistry: ProviderRegistry;
   isWindowFocused: () => boolean;
-  onPortUnavailable: () => void;
+  onPortUnavailable: (unavailablePort: number) => void;
 }
 
 export interface WindowRoleManager {
@@ -29,7 +33,9 @@ interface RoleAttempt {
 }
 
 export function createWindowRoleManager(config: WindowRoleManagerConfig): WindowRoleManager {
-  const { port, windowId, providerRegistry, isWindowFocused, onPortUnavailable } = config;
+  const { port, windowId, windowEnvironment, providerRegistry, isWindowFocused, onPortUnavailable } = config;
+  const wslLeaderPort = port + 1;
+  const electionPort = windowEnvironment === "wsl" ? wslLeaderPort : port;
 
   let selfAsLeader: Leader | undefined;
   let selfAsFollower: Follower | undefined;
@@ -74,11 +80,20 @@ export function createWindowRoleManager(config: WindowRoleManagerConfig): Window
   }
 
   async function becomeLeader(): Promise<void> {
-    const newLeader = createLeader({
-      port,
-      ownWindowId: windowId,
-      providerRegistry,
-    });
+    const newLeader =
+      windowEnvironment === "wsl"
+        ? createWslLeader({
+            hubPort: wslLeaderPort,
+            frontPort: port,
+            ownWindowId: windowId,
+            providerRegistry,
+          })
+        : createLeader({
+            port,
+            ownWindowId: windowId,
+            providerRegistry,
+            wslLeaderPort: windowEnvironment === "windowsLocal" ? wslLeaderPort : undefined,
+          });
     await newLeader.start();
     if (stopped) {
       newLeader.stop();
@@ -90,7 +105,7 @@ export function createWindowRoleManager(config: WindowRoleManagerConfig): Window
 
   async function becomeFollower(): Promise<void> {
     const newFollower = createFollower({
-      port,
+      port: electionPort,
       windowId,
       onDisconnect: handleLeaderDisconnect,
       providerRegistry,
@@ -156,8 +171,8 @@ export function createWindowRoleManager(config: WindowRoleManagerConfig): Window
 
         if (!portUnavailableNoticeShown && Date.now() - electionStartedAt >= PORT_UNAVAILABLE_NOTICE_AFTER_MS) {
           portUnavailableNoticeShown = true;
-          log(`[Role] Port ${port} has been unavailable for ${PORT_UNAVAILABLE_NOTICE_AFTER_MS}ms, notifying user`);
-          onPortUnavailable();
+          log(`[Role] Port ${electionPort} has been unavailable for ${PORT_UNAVAILABLE_NOTICE_AFTER_MS}ms, notifying user`);
+          onPortUnavailable(electionPort);
         }
 
         await waitFor(retryDelayMs);

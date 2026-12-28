@@ -131,11 +131,20 @@ export function createFollower(config: FollowerConfig): Follower {
   async function handleMessage(message: LeaderToFollowerMessage): Promise<void> {
     switch (message.type) {
       case "getSlots":
-        sendMessage({
-          type: "slotsResponse",
-          requestId: message.requestId,
-          items: providerRegistry.getAggregatedSlots(windowId),
-        });
+        try {
+          sendMessage({
+            type: "slotsResponse",
+            requestId: message.requestId,
+            items: providerRegistry.getAggregatedSlots(windowId),
+          });
+        } catch (err) {
+          log(`[Follower] Failed to get slots: ${err}`);
+          sendMessage({
+            type: "slotsResponse",
+            requestId: message.requestId,
+            items: [],
+          });
+        }
         break;
 
       case "run":
