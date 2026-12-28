@@ -6,6 +6,8 @@ import type {
 import type { ProviderRegistry } from "./provider-registry";
 import { log } from "./log";
 
+const LEADER_CONNECTION_TIMEOUT_MS = 1000;
+
 export interface FollowerConfig {
   port: number;
   windowId: string;
@@ -37,8 +39,8 @@ export function createFollower(config: FollowerConfig): Follower {
 
       const timeout = setTimeout(() => {
         ws?.close();
-        reject(new Error("Connection timeout"));
-      }, 100);
+        reject(new Error(`Connection timeout (${LEADER_CONNECTION_TIMEOUT_MS}ms)`));
+      }, LEADER_CONNECTION_TIMEOUT_MS);
 
       ws.on("open", () => {
         clearTimeout(timeout);
