@@ -17,32 +17,65 @@ function matchesStyleRule(scriptName: string, rule: NsDeckStyleRule): boolean {
   return scriptName === pattern;
 }
 
-function findTextColorFromStyles(scriptName: string, styles: NsDeckStyleRule[] | undefined): string | undefined {
+type NsDeckStylePropertyName = Exclude<keyof NsDeckStyleRule, "match">;
+
+function isString(value: unknown): value is string {
+  return typeof value === "string";
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value !== "";
+}
+
+function findFirstSpecifiedStyleValue(
+  scriptName: string,
+  styles: NsDeckStyleRule[] | undefined,
+  propertyName: NsDeckStylePropertyName,
+  isSpecifiedValue: (value: unknown) => value is string
+): string | undefined {
   if (!styles) return undefined;
   for (const rule of styles) {
-    if (matchesStyleRule(scriptName, rule) && rule.textColor) {
-      return rule.textColor;
+    const value: unknown = rule[propertyName];
+    if (isSpecifiedValue(value) && matchesStyleRule(scriptName, rule)) {
+      return value;
     }
   }
   return undefined;
 }
 
-function findIconPathsFromStyles(scriptName: string, styles: NsDeckStyleRule[] | undefined): string | undefined {
-  if (!styles) return undefined;
-  for (const rule of styles) {
-    if (matchesStyleRule(scriptName, rule) && rule.icon) {
-      return getIconPathsByName(rule.icon);
-    }
-  }
-  return undefined;
-}
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-function splitByLength(text: string, maxLength: number): string[] {
+function splitByGraphemeCount(text: string, maxGraphemeCount: number): string[] {
+  const graphemes = Array.from(graphemeSegmenter.segment(text), ({ segment }) => segment);
   const lines: string[] = [];
-  for (let i = 0; i < text.length; i += maxLength) {
-    lines.push(text.slice(i, i + maxLength));
+  for (let i = 0; i < graphemes.length; i += maxGraphemeCount) {
+    lines.push(graphemes.slice(i, i + maxGraphemeCount).join(""));
   }
   return lines;
+}
+
+interface SlotTextLayout {
+  lines: string[];
+  textAlign: "center" | "left";
+}
+
+function splitAtExplicitLineBreaks(title: string): SlotTextLayout {
+  return { lines: title.split("\n"), textAlign: "center" };
+}
+
+function splitBySeparatorSetting(text: string, separator: string | false): SlotTextLayout {
+  if (text === "") {
+    return { lines: [], textAlign: "center" };
+  }
+  if (separator === false) {
+    const lines = splitByGraphemeCount(text, 7);
+    return { lines, textAlign: lines.length === 1 ? "center" : "left" };
+  }
+  const parts = text.split(separator);
+  return {
+    lines: parts.map((part, index) => (index < parts.length - 1 ? `${part}${separator}` : part)),
+    textAlign: "center",
+  };
 }
 
 type ScriptSlot = Omit<SlotData, "status">;
@@ -91,20 +124,18 @@ export function createScriptCache({
       cachedScripts = scriptNames
         .filter((scriptName) => scriptName in scripts)
         .map((scriptName) => {
-          let lines: string[];
-          let textAlign: "center" | "left";
+          const title = findFirstSpecifiedStyleValue(scriptName, styles, "title", isString);
+          const { lines, textAlign } =
+            title !== undefined && title.includes("\n")
+              ? splitAtExplicitLineBreaks(title)
+              : splitBySeparatorSetting(title ?? scriptName, separator);
 
-          if (separator === false) {
-            lines = splitByLength(scriptName, 7);
-            textAlign = lines.length === 1 ? "center" : "left";
-          } else {
-            const parts = scriptName.split(separator);
-            lines = parts.map((part, index) => (index < parts.length - 1 ? `${part}${separator}` : part));
-            textAlign = "center";
-          }
-
-          const textColor = findTextColorFromStyles(scriptName, styles) ?? getColorForScript(scriptName);
-          const iconPaths = findIconPathsFromStyles(scriptName, styles) ?? getIconPathsForScript(scriptName);
+          const textColor =
+            findFirstSpecifiedStyleValue(scriptName, styles, "textColor", isNonEmptyString) ??
+            getColorForScript(scriptName);
+          const iconName = findFirstSpecifiedStyleValue(scriptName, styles, "icon", isNonEmptyString);
+          const iconPaths =
+            (iconName !== undefined ? getIconPathsByName(iconName) : undefined) ?? getIconPathsForScript(scriptName);
           return {
             scriptId: scriptName,
             svg: createSlotSvg({

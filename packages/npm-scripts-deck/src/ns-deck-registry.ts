@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 
 export interface NsDeckStyleRule {
   match: string;
+  title?: string;
   textColor?: string;
   icon?: string;
 }

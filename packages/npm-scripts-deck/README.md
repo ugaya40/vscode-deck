@@ -59,10 +59,13 @@ The file can be empty, but you can customize the Stream Deck display by adding t
 | Property | Type | Description |
 |----------|------|-------------|
 | `match` | `string` | Script name (exact match) or regex (`/pattern/` format) |
+| `title` | `string` | Text displayed on the button instead of the script name. Use `\n` to break lines explicitly |
 | `textColor` | `string` | Text color (CSS color value) |
 | `icon` | `string` | [lucide](https://lucide.dev) icon name ([available icons](#available-icons)) |
 
-- `textColor` and `icon` are applied independently. You can specify only one of them
+- `title`, `textColor` and `icon` are applied independently. You can specify only some of them
+- `title` changes only the displayed text. The automatic color and icon are still chosen from the script name
+- If `title` contains `\n`, lines are broken only at `\n` (up to 3 lines) and `separator` is not applied. Otherwise, line breaking by `separator` is applied to the title
 - When multiple rules match, rules closer to the beginning of the array take priority
 
 #### ns-deck.json Examples

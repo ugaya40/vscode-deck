@@ -37,6 +37,10 @@
           "type": "string",
           "description": "Script name (exact match) or regex (/pattern/ format)."
         },
+        "title": {
+          "type": "string",
+          "description": "Text displayed on the button instead of the script name. Use \\n to break lines explicitly (up to 3 lines)."
+        },
         "textColor": {
           "type": "string",
           "description": "Text color (CSS color value)."
