@@ -9,15 +9,17 @@ Normally, this extension is automatically installed as a dependency of a provide
   <img src="imgs/top.jpg" width="400" />
 </p>
 
-It supports multiple VSCode instances, multiple providers, and multiple Stream Deck devices, coordinating them via HTTP and WebSocket communication. This allows [custom provider development](custom-provider-guide.md) to focus solely on writing code that sends information from VSCode to Stream Deck.
+It supports multiple VSCode windows, multiple providers, and multiple Stream Deck devices, coordinating them via HTTP and WebSocket communication. This allows [custom provider development](custom-provider-guide.md) to focus solely on writing code that sends information from VSCode to Stream Deck.
 
 ## Settings
 
 ### streamdeck.port
 
-The port number used for communication with the Stream Deck plugin. Default is `52375`.
+VSCode Runner uses this port to connect to Stream Deck Integration. The default is `52375`.
 
-When changing this, make sure to [set the same port](../vscode-runner/README.md#port-configuration) in the VSCode Runner plugin on the Stream Deck side. Window reload is required after changing the port.
+If you use WSL, keep the next port (`52376` by default) available on Windows and in WSL for internal communication.
+
+If you change `streamdeck.port`, [set the same port](../vscode-runner/README.md#port-configuration) in VSCode Runner and reload your VSCode windows.
 
 ```json
 {
@@ -54,32 +56,29 @@ When using multiple providers, use `order` to control display order. Set `maxSlo
 
 ## Architecture
 
-Understanding the architecture is not actually required for implementing custom providers. However, it is documented here for troubleshooting purposes.
-
-The most important aspects of Stream Deck Integration's architecture are **communication between Leader and Follower** and **communication between Leader and VSCode Runner**.
-
-Both communications are based on the premise that a VSCode instance called the `Leader` is listening for connections at 127.0.0.1 on the configured port number.
+Stream Deck Integration coordinates VSCode windows automatically. Custom providers only need to handle their own window. The details below can help you troubleshoot connection issues.
 
 <p align="center">
   <img src="imgs/comm.png" width="700" />
 </p>
 
 ### Leader and Follower
-Stream Deck Integration has **Leader Role** and **Follower Role**. The VSCode instance that becomes the `Leader` communicates with VSCode Runner (the Stream Deck plugin) on behalf of all VSCode instances.
 
-Typically, the first VSCode instance to start becomes the `Leader`. Instances started later become `Followers` and communicate with VSCode Runner through the `Leader` instance.
+Typically, one VSCode window acts as the **Leader** and the others connect to it as **Followers**. VSCode Runner connects to the Leader at `127.0.0.1` on the configured port. The Leader routes requests to the appropriate window.
 
 #### Leader Election Mechanism
-The first VSCode instance to start initially attempts to connect to a `Leader` as a `Follower` via WebSocket. Since no other VSCode instance exists, this communication naturally fails, and this instance is promoted to `Leader`. The `Leader` starts an HTTP server and waits for later VSCode instances to connect as `Followers`.
 
-#### When Leader Instance Closes
-When the `Leader` instance is closed, connected `Followers` detect the disconnection. Each `Follower` attempts to become the `Leader` with a random delay within 500ms.
+Each window first tries to become the Leader by starting a local HTTP server. If it cannot open the port, it tries to join an existing Leader as a Follower over WebSocket. If both attempts fail, the window retries with increasing delays.
 
-- If promotion to `Leader` succeeds, that `Follower` becomes the new `Leader`. It immediately starts an HTTP server and waits for `Follower` connections.
+#### When the Leader Closes
 
-- If another `Follower` has already become the `Leader`, promotion fails because the port is occupied. In that case, it assumes another `Leader` exists and attempts to connect as a `Follower`.
+When a Follower loses its connection to the Leader, it waits for a random delay of up to 500 ms and then repeats the election process.
 
-This process repeats with delays until one succeeds. This mechanism ensures a `Leader` always exists.
+#### Windows and WSL
+
+WSL windows use the port immediately above `streamdeck.port` (`52376` by default) to elect and connect to their own Leader.
+
+If Windows also has a Leader, it connects to the WSL Leader on that port and relays requests for WSL windows. Otherwise, the WSL Leader accepts connections from VSCode Runner and Windows Followers on the configured port (`52375` by default).
 
 #### Leader-Follower Communication List
 
@@ -108,26 +107,26 @@ Communication occurs via WebSocket (`/ws/internal`).
 | `taskCompleteForward` | Forward task completion to Stream Deck via Leader |
 
 ### Leader and VSCode Runner Communication
-When VSCode Runner (the Stream Deck plugin) starts, it first attempts to connect to the `Leader`. Even if the connection fails, it continues to retry connecting to the `Leader` with a fixed delay.
+When VSCode Runner (the Stream Deck plugin) starts, it first attempts to connect to the Leader. Even if the connection fails, it continues to retry connecting to the Leader with a fixed delay.
 
 #### Button Display
-VSCode Runner first calls `GET /list` once when establishing connection with the `Leader` to retrieve the list of buttons to display. Upon receiving the button list, VSCode Runner virtually renders dynamic buttons within a dedicated page of a Stream Deck profile and displays them.
+VSCode Runner first calls `GET /list` once when establishing connection with the Leader to retrieve the list of buttons to display. Upon receiving the button list, VSCode Runner virtually renders dynamic buttons within a dedicated page of a Stream Deck profile and displays them.
 
-Subsequently, it calls `GET /list` to update the button display whenever it receives a `refresh` message via WebSocket from the `Leader`. `GET /list` is also called when [receiving command execution results](#task-execution-and-status).
+Subsequently, it calls `GET /list` to update the button display whenever it receives a `refresh` message via WebSocket from the Leader. `GET /list` is also called when [receiving command execution results](#task-execution-and-status).
 
-The result of `GET /list` is an aggregation of buttons that the `Leader` has collected from the currently active VSCode instance.
+`GET /list` returns the buttons the Leader collects from the active VSCode window.
 
 #### activate/deactivate
-Buttons are displayed on Stream Deck only when a VSCode instance is active and that active instance has buttons to display. If there are no buttons to display, Stream Deck returns from the dedicated profile to the previous profile (typically the default profile).
+Stream Deck displays buttons only when the active VSCode window has buttons to show. If there are no buttons to display, Stream Deck returns from the dedicated profile to the previous profile (typically the default profile).
 
-Whether there are buttons to display is notified via `activate`/`deactivate` messages over WebSocket from the `Leader`.
+Whether there are buttons to display is notified via `activate`/`deactivate` messages over WebSocket from the Leader.
 
 #### Task Execution and Status
-When a rendered button is pressed on the Stream Deck device, `POST /run` is called. Upon receiving the `POST /run` request, the `Leader` executes the target command on the appropriate Leader/Follower.
+When a rendered button is pressed on the Stream Deck device, `POST /run` is called. Upon receiving the `POST /run` request, the Leader executes the target command on the appropriate Leader/Follower.
 
 Tasks have the concept of long-running tasks and short-running tasks.
 
-- **Long-running tasks** are commands that use VSCode's task concept. The `POST /run` result returns success immediately if the invocation succeeds. The button then shows a running state, and the result is notified via `taskComplete` message. Task success, failure, or cancellation is notified via `taskComplete` message over WebSocket from the `Leader`. When VSCode Runner receives `taskComplete`, it renders visual feedback on the target button indicating success, failure, or cancellation for a short period (about 2 seconds).
+- **Long-running tasks** are commands that use VSCode's task concept. The `POST /run` result returns success immediately if the invocation succeeds. The button then shows a running state, and the result is notified via `taskComplete` message. Task success, failure, or cancellation is notified via `taskComplete` message over WebSocket from the Leader. When VSCode Runner receives `taskComplete`, it renders visual feedback on the target button indicating success, failure, or cancellation for a short period (about 2 seconds).
 Build commands and similar should all be implemented as long-running tasks.
 
 - **Short-running tasks** are commands expected to complete instantly. When `POST /run` is called, it waits for the command to complete and returns the result immediately. Running state and success/failure visual feedback are still provided. VSCode shortcuts and similar commands are better suited as short-running tasks.
